@@ -18,8 +18,6 @@ import org.bsc.langgraph4j.CompileConfig;
 import org.bsc.langgraph4j.CompiledGraph;
 import org.bsc.langgraph4j.RunnableConfig;
 import org.bsc.langgraph4j.StateGraph;
-import org.bsc.langgraph4j.checkpoint.MemorySaver;
-import org.bsc.langgraph4j.prebuilt.MessagesState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -27,6 +25,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static java.util.concurrent.CompletableFuture.completedFuture;
 import static org.bsc.langgraph4j.StateGraph.END;
@@ -46,6 +45,9 @@ public class AdaptiveMemoryAgent {
 
     private CompiledGraph<AgentRunState> compiledGraph;
     private List<ToolSpecification> toolSpecs;
+
+    /** Messages stored outside graph state to avoid NotSerializableException in Checkpoint.copyOf(). */
+    private final Map<String, List<ChatMessage>> messagesByRunId = new ConcurrentHashMap<>();
 
     interface Deliberator { DeliberationDecision deliberate(String input); }
     interface Reflector   { Reflection reflect(String input); }
@@ -84,72 +86,62 @@ public class AdaptiveMemoryAgent {
                 .addEdge("finalize", "reflect")
                 .addEdge("reflect",  END);
 
-        compiledGraph = graph.compile(
-                CompileConfig.builder().checkpointSaver(new MemorySaver()).build());
+        compiledGraph = graph.compile(CompileConfig.builder().build());
         log.info("AdaptiveMemoryAgent graph compiled successfully.");
     }
 
     // ── Nodes ──────────────────────────────────────────────────────────────────
 
     private CompletableFuture<Map<String, Object>> deliberateNode(AgentRunState s, RunnableConfig c) {
-        RunSpec spec = s.runSpec().orElseThrow(() -> new IllegalStateException("run_spec missing from state"));
-        String prompt = "Goal: " + spec.goal()
-                + "\nConstraints: " + spec.constraints()
+        String prompt = "Goal: " + s.goal()
+                + "\nConstraints: " + s.constraints()
                 + "\nDecide whether to use fast or deep reasoning. "
                 + "Respond with mode (fast|deep), reason, and suggestedFirstStep.";
         DeliberationDecision decision = deliberator.deliberate(prompt);
         log.info("[deliberate] mode={} reason={}", decision.getMode(), decision.getReason());
         return completedFuture(Map.of(
-                "decision",               decision,
-                "budget_calls_remaining", spec.maxToolCalls(),
+                "decision_mode",          decision.getMode(),
+                "budget_calls_remaining", s.maxToolCalls(),
                 "tool_calls_used",        0));
     }
 
     private CompletableFuture<Map<String, Object>> agentNode(AgentRunState s, RunnableConfig c) {
-        boolean fast = "fast".equalsIgnoreCase(
-                s.decision().map(DeliberationDecision::getMode).orElse("deep"));
-        ChatModel model = fast ? fastModel : deepModel;
-        ChatRequest req = ChatRequest.builder()
-                .messages(new ArrayList<>(s.messages()))
+        ChatModel model = "fast".equalsIgnoreCase(s.decisionMode()) ? fastModel : deepModel;
+        List<ChatMessage> msgs = messagesByRunId.get(s.runId());
+        AiMessage ai = model.chat(ChatRequest.builder()
+                .messages(msgs)
                 .toolSpecifications(toolSpecs)
-                .build();
-        AiMessage ai = model.chat(req).aiMessage();
-        log.info("[agent] hasToolCalls={} text={}", ai.hasToolExecutionRequests(),
-                ai.text() != null ? ai.text().substring(0, Math.min(80, ai.text().length())) : "");
-        return completedFuture(Map.of("messages", List.of(ai)));
+                .build()).aiMessage();
+        msgs.add(ai);
+        log.info("[agent] hasToolCalls={}", ai.hasToolExecutionRequests());
+        return completedFuture(Map.of());
     }
 
     private CompletableFuture<Map<String, Object>> toolsNode(AgentRunState s, RunnableConfig c) {
-        List<ChatMessage> msgs = s.messages();
+        List<ChatMessage> msgs = messagesByRunId.get(s.runId());
         AiMessage last = (AiMessage) msgs.getLast();
-        List<ChatMessage> results = new ArrayList<>();
+        int count = 0;
         for (ToolExecutionRequest req : last.toolExecutionRequests()) {
             String result = executeToolCall(req);
             log.info("[tools] executed={} resultLen={}", req.name(), result.length());
-            results.add(ToolExecutionResultMessage.from(req, result));
+            msgs.add(ToolExecutionResultMessage.from(req, result));
+            count++;
         }
-        int used = s.toolCallsUsed() + last.toolExecutionRequests().size();
-        return completedFuture(Map.of("messages", results, "tool_calls_used", used));
+        return completedFuture(Map.of("tool_calls_used", s.toolCallsUsed() + count));
     }
 
     private CompletableFuture<Map<String, Object>> finalizeNode(AgentRunState s, RunnableConfig c) {
-        List<ChatMessage> msgs = new ArrayList<>(s.messages());
-        msgs.add(UserMessage.from("Produce the final answer in "
-                + s.runSpec().map(RunSpec::deliverableFormat).orElse("markdown") + " format."));
+        List<ChatMessage> msgs = messagesByRunId.get(s.runId());
+        msgs.add(UserMessage.from("Produce the final answer in " + s.deliverableFormat() + " format."));
         ChatResponse resp = deepModel.chat(ChatRequest.builder().messages(msgs).build());
         String output = resp.aiMessage().text();
+        msgs.add(resp.aiMessage());
         log.info("[finalize] outputLen={}", output.length());
-        return completedFuture(Map.of("final_output", output, "messages", List.of(resp.aiMessage())));
+        return completedFuture(Map.of("final_output", output));
     }
 
-    /**
-     * Reflexion node — stores an atomic note (Zettelkasten-style) containing the goal and
-     * final output as JSON content, then auto-links the new note to semantically similar
-     * existing notes using cosine similarity (threshold ≥ 0.4).
-     */
     private CompletableFuture<Map<String, Object>> reflectNode(AgentRunState s) {
-        // Fix 3: content is {"goal": "...", "final": "..."} JSON
-        String goal   = s.runSpec().map(RunSpec::goal).orElse("");
+        String goal   = s.goal();
         String output = s.finalOutput().orElse("");
         String contentJson;
         try {
@@ -158,38 +150,27 @@ public class AdaptiveMemoryAgent {
         } catch (Exception e) {
             contentJson = "{\"goal\":\"" + goal + "\",\"final\":\"" + output + "\"}";
         }
-
         Reflection ref = reflector.reflect(
                 "Goal: " + goal + "\nOutput: " + output + "\nToolsUsed: " + s.toolCallsUsed());
-
-        // Fix 1: timestamp-based note ID matching notebook format
         String noteId = "note_" + System.currentTimeMillis();
-
-        Note note = Note.of(noteId,
-                ref.getNoteTitle(),
-                contentJson,
-                Optional.ofNullable(ref.getNoteTags()).orElse(List.of()),
-                goal);
+        Note note = Note.of(noteId, ref.getNoteTitle(), contentJson,
+                Optional.ofNullable(ref.getNoteTags()).orElse(List.of()), goal);
         memoryGraph.addNote(note);
         log.info("[reflect] saved note='{}' id={}", note.title(), noteId);
-
-        // Fix 4: auto-link to semantically similar existing notes (score >= 0.4)
-        List<MemoryGraph.NoteMatch> similar = memoryGraph.searchWithScores(goal + " " + output, 5);
-        for (MemoryGraph.NoteMatch match : similar) {
-            if (!match.note().noteId().equals(noteId) && match.score() >= 0.4) {
-                memoryGraph.link(noteId, match.note().noteId());
-                log.info("[reflect] linked {} → {} (score={})", noteId, match.note().noteId(), match.score());
-            }
-        }
-
+        memoryGraph.searchWithScores(goal + " " + output, 5).stream()
+                .filter(m -> !m.note().noteId().equals(noteId) && m.score() >= 0.4)
+                .forEach(m -> {
+                    memoryGraph.link(noteId, m.note().noteId());
+                    log.info("[reflect] linked {} → {} (score={})", noteId, m.note().noteId(), m.score());
+                });
         return completedFuture(Map.of("last_note_id", noteId));
     }
 
     // ── Routing ────────────────────────────────────────────────────────────────
 
     private CompletableFuture<String> routeAgent(AgentRunState s) {
-        List<ChatMessage> msgs = s.messages();
-        if (!msgs.isEmpty()
+        List<ChatMessage> msgs = messagesByRunId.get(s.runId());
+        if (msgs != null && !msgs.isEmpty()
                 && msgs.getLast() instanceof AiMessage ai
                 && ai.hasToolExecutionRequests()
                 && s.toolCallsUsed() < s.budgetCallsRemaining()) {
@@ -204,21 +185,36 @@ public class AdaptiveMemoryAgent {
      * Run the adaptive memory agent.
      *
      * @param spec     what the agent should do
-     * @param threadId conversation/session ID used by the MemorySaver checkpointer
+     * @param threadId conversation/session ID (passed to RunnableConfig)
      * @return the final answer string
      */
     public String runAgent(RunSpec spec, String threadId) throws Exception {
-        Map<String, Object> input = new HashMap<>();
-        input.put("run_spec", spec);
-        input.put(MessagesState.MESSAGES_STATE, List.of(
+        String runId = "run_" + System.currentTimeMillis();
+
+        // Messages live outside the graph state — no serialization needed
+        messagesByRunId.put(runId, new ArrayList<>(List.of(
                 SystemMessage.from(
                         "You are a research agent with access to web-fetch and a memory graph. "
                         + "Use your tools to accomplish the user goal, then produce a clear final answer."),
-                UserMessage.from(spec.goal())));
+                UserMessage.from(spec.goal()))));
 
-        RunnableConfig runCfg = RunnableConfig.builder().threadId(threadId).build();
-        var result = compiledGraph.invoke(input, runCfg);
-        return result.flatMap(st -> st.<String>value("final_output")).orElse("No output produced.");
+        Map<String, Object> input = new HashMap<>();
+        input.put("run_id",             runId);
+        input.put("goal",               spec.goal());
+        input.put("constraints",        spec.constraints());
+        input.put("deliverable_format", spec.deliverableFormat());
+        input.put("decision_mode",      "deep");
+        input.put("budget_calls_remaining", spec.maxToolCalls());
+        input.put("max_tool_calls",     spec.maxToolCalls());
+        input.put("tool_calls_used",    0);
+
+        try {
+            RunnableConfig runCfg = RunnableConfig.builder().threadId(threadId).build();
+            var result = compiledGraph.invoke(input, runCfg);
+            return result.flatMap(st -> st.<String>value("final_output")).orElse("No output produced.");
+        } finally {
+            messagesByRunId.remove(runId);
+        }
     }
 
     // ── Tool dispatch ──────────────────────────────────────────────────────────

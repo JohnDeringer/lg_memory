@@ -1,5 +1,6 @@
 package com.directed_ai.lg_memory.model;
 
+import java.io.Serializable;
 import java.util.List;
 
 public record RunSpec(
@@ -8,7 +9,7 @@ public record RunSpec(
         String deliverableFormat,
         boolean mustUseMemory,
         int maxToolCalls
-) {
+) implements Serializable {
     public static RunSpec of(String goal) {
         return new RunSpec(goal, List.of(), "markdown", false, 10);
     }

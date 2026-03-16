@@ -1,55 +1,45 @@
 package com.directed_ai.lg_memory.agent;
 
-import com.directed_ai.lg_memory.model.DeliberationDecision;
-import com.directed_ai.lg_memory.model.RunSpec;
-import dev.langchain4j.data.message.ChatMessage;
-import org.bsc.langgraph4j.prebuilt.MessagesState;
+import org.bsc.langgraph4j.state.AgentState;
 import org.bsc.langgraph4j.state.Channel;
 
-import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 /**
  * LangGraph4j state for the adaptive memory agent.
- * Extends MessagesState to get the appending messages channel,
- * plus custom fields for run spec, decision, budget, and output.
+ *
+ * Only serializable types (String, Integer) are stored here so that
+ * Checkpoint.copyOf() — called internally between every node — does not
+ * fail with NotSerializableException.
+ *
+ * ChatMessage objects are kept outside the graph state in
+ * AdaptiveMemoryAgent.messagesByRunId, looked up via the "run_id" key.
  */
-public class AgentRunState extends MessagesState<ChatMessage> {
+public class AgentRunState extends AgentState {
 
-    public static final Map<String, Channel<?>> SCHEMA;
+    /** No special channels — all keys use last-value semantics. */
+    public static final Map<String, Channel<?>> SCHEMA = Map.of();
 
-    static {
-        SCHEMA = new HashMap<>(MessagesState.SCHEMA);
-        // All other keys use the default last-value channel
+    public AgentRunState(Map<String, Object> data) {
+        super(data);
     }
 
-    public AgentRunState(Map<String, Object> initData) {
-        super(initData);
-    }
+    public String runId()             { return value("run_id", ""); }
+    public String goal()              { return value("goal", ""); }
+    public String deliverableFormat() { return value("deliverable_format", "markdown"); }
+    public String decisionMode()      { return value("decision_mode", "deep"); }
+    public int budgetCallsRemaining() { return value("budget_calls_remaining", 10); }
+    public int toolCallsUsed()        { return value("tool_calls_used", 0); }
+    public int maxToolCalls()         { return value("max_tool_calls", 10); }
 
-    public Optional<RunSpec> runSpec() {
-        return value("run_spec");
-    }
+    public Optional<String> finalOutput() { return value("final_output"); }
+    public Optional<String> lastNoteId()  { return value("last_note_id"); }
 
-    public Optional<DeliberationDecision> decision() {
-        return value("decision");
-    }
-
-    public Optional<String> finalOutput() {
-        return value("final_output");
-    }
-
-    public int budgetCallsRemaining() {
-        return this.<Integer>value("budget_calls_remaining").orElse(10);
-    }
-
-    public int toolCallsUsed() {
-        return this.<Integer>value("tool_calls_used").orElse(0);
-    }
-
-    public Optional<String> lastNoteId() {
-        return value("last_note_id");
+    @SuppressWarnings("unchecked")
+    public List<String> constraints() {
+        return this.<List<String>>value("constraints").orElse(List.of());
     }
 }
 

@@ -91,7 +91,34 @@ public class AgentController {
                         "content",  n.content(),
                         "links",    n.linkedNoteIds(),
                         "created",  n.createdAt().toString())))
-                .orElse(ResponseEntity.notFound().build());
+                .orElse(ResponseEntity.noContent().build());
     }
 }
-
+/**
+ * # POST /agent/run — Run the agent with a goal
+ * curl -s -X POST http://localhost:8080/agent/run \
+ *   -H "Content-Type: application/json" \
+ *   -d '{
+ *     "goal": "Design a robust agentic workflow for on-call incident triage with: deliberation controller, tool governance, memory graph usage, and reflexion. Output a practical markdown spec + checklist.",
+ *     "threadId": "thread-1",
+ *     "maxToolCalls": 10
+ *   }' | jq .
+ *
+ * # POST /agent/run — Second run reusing memory from the first
+ * curl -s -X POST http://localhost:8080/agent/run \
+ *   -H "Content-Type: application/json" \
+ *   -d '{
+ *     "goal": "Compress the workflow into 10 bullets for leadership and 10 bullets for engineers. Reuse memory from the previous run.",
+ *     "threadId": "thread-2",
+ *     "maxToolCalls": 10
+ *   }' | jq .
+ *
+ * # GET /memory/search — Semantic search over stored notes
+ * curl -s "http://localhost:8080/memory/search?q=incident+triage+workflow&k=3" | jq .
+ *
+ * # GET /memory/neighbors — Notes linked to a given note
+ * curl -s "http://localhost:8080/memory/neighbors?noteId=note_1766218255928" | jq .
+ *
+ * # GET /memory/note/{noteId} — Fetch a single note by ID
+ * curl -s "http://localhost:8080/memory/note/note_1766218255928" | jq .
+ */

@@ -1,0 +1,66 @@
+# On-Call Incident Triage Workflow
+This document outlines the workflow for on-call incident triage using a combination of deliberation controller, tool governance, memory graph usage, and reflexion. The goal is to streamline the process of identifying, analyzing, and resolving incidents with minimal downtime.
+## Components
+**Deliberation Controller**
+- Facilitates decision-making by evaluating multiple options and selecting the best course of action.
+- - Ensures that all potential solutions are considered before proceeding.
+- **Tool Governance**
+- - Manages the tools and resources available for incident triage.
+- - Ensures compliance with organizational policies and standards.
+- **Memory Graph Usage**
+- - Utilizes a memory graph to store and retrieve historical incident data.
+- - Provides context and insights based on past incidents to inform current triage efforts.
+- **Reflexion**
+- - Involves continuous learning and improvement by reflecting on past incidents.
+- - Updates processes and strategies based on lessons learned.
+- ## Workflow Steps
+- **Incident Detection**
+- - Automatically detect incidents using monitoring tools.
+- - Alert the on-call team via notification systems.
+- **Initial Assessment**
+- - Use the deliberation controller to assess the incident's severity and impact.
+- - Determine if immediate action is required.
+- **Information Gathering**
+- - Retrieve relevant historical data from the memory graph.
+- - Gather current system metrics and logs.
+- **Deliberation and Decision-Making**
+- - Use the deliberation controller to evaluate possible solutions.
+- - Consider input from team members and historical data.
+- **Tool Selection and Execution**
+- - Use tool governance to select the appropriate tools for resolution.
+- - Execute the chosen solution while monitoring its impact.
+- **Resolution and Verification**
+- - Verify that the incident is resolved and systems are functioning normally.
+- - Document the resolution process and outcomes.
+- **Post-Incident Analysis**
+- - Conduct a reflexion session to analyze the incident.
+- - Update the memory graph with new insights and data.
+- **Continuous Improvement**
+- - Revise triage processes and tools based on reflexion outcomes.
+- - Implement changes to prevent future incidents.
+- ## Checklist
+- - [ ] **Incident Detection**
+- - [ ] Monitoring tools configured and operational.
+- - [ ] Notification systems in place.
+- - [ ] **Initial Assessment**
+- - [ ] Deliberation controller engaged.
+- - [ ] Severity and impact assessed.
+- - [ ] **Information Gathering**
+- - [ ] Historical data retrieved from memory graph.
+- - [ ] Current metrics and logs collected.
+- - [ ] **Deliberation and Decision-Making**
+- - [ ] Options evaluated by deliberation controller.
+- - [ ] Team input considered.
+- - [ ] **Tool Selection and Execution**
+- - [ ] Tools selected via governance protocols.
+- - [ ] Solution executed and monitored.
+- - [ ] **Resolution and Verification**
+- - [ ] Incident resolution verified.
+- - [ ] Documentation completed.
+- - [ ] **Post-Incident Analysis**
+- - [ ] Reflexion session conducted.
+- - [ ] Memory graph updated.
+- - [ ] **Continuous Improvement**
+- - [ ] Processes and tools revised.
+- - [ ] Preventative measures implemented.
+
